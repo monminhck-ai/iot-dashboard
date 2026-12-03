@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Bảng điều khiển IoT</title>
+  <style>
+    body { font-family: Arial, sans-serif; text-align: center; padding: 30px; background: #f4f6f8; }
+    .card { background: white; padding: 20px; border-radius: 12px; max-width: 350px; margin: auto; box-shadow: 0 4px 10px rgba(0,0,0,0.1); }
+    button { padding: 12px 24px; font-size: 16px; margin: 10px; border: none; border-radius: 8px; cursor: pointer; color: white; }
+    .btn-on { background: #28a745; }
+    .btn-off { background: #dc3545; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>Điều khiển thiết bị IoT</h2>
+    <p>Nhiệt độ: <strong id="temp">--</strong> °C</p>
+    <p>Trạng thái đèn: <strong id="led-status">--</strong></p>
+    <button class="btn-on" onclick="setLed(1)">BẬT ĐÈN</button>
+    <button class="btn-off" onclick="setLed(0)">TẮT ĐÈN</button>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+    import { getDatabase, ref, set, onValue } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
+
+    // Thay bằng đường dẫn Firebase Realtime Database của bạn
+    const firebaseConfig = {
+      databaseURL: "https://TEN-DU-AN-CUA-BAN-default-rtdb.asia-southeast1.firebasedatabase.app/"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getDatabase(app);
+
+    // Đọc dữ liệu cảm biến theo thời gian thực
+    onValue(ref(db, 'sensor/temp'), (snapshot) => {
+      document.getElementById('temp').innerText = snapshot.val() ?? '--';
+    });
+
+    onValue(ref(db, 'device/led'), (snapshot) => {
+      document.getElementById('led-status').innerText = snapshot.val() === 1 ? 'ĐANG BẬT' : 'ĐANG TẮT';
+    });
+
+    // Gửi lệnh điều khiển lên Firebase
+    window.setLed = function(state) {
+      set(ref(db, 'device/led'), state);
+    };
+  </script>
+</body>
+</html>
