@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Giám Sát Đèn Giao Thông ESP8266</title>
+  <!-- Firebase Compat SDK -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #0f172a;
+      color: #f8fafc;
+      min-height: 100vh;
+      padding: 20px;
+    }
+    .container { max-width: 900px; margin: 0 auto; }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 20px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid #334155;
+    }
+    h1 { font-size: 1.4rem; }
+    .badge {
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      background: #334155;
+    }
+    .badge.online { background: #14532d; color: #4ade80; }
+    .badge.offline { background: #7f1d1d; color: #fca5a5; }
+
+    .alert-banner {
+      display: none;
+      background: #dc2626;
+      color: #fff;
+      text-align: center;
+      padding: 14px;
+      border-radius: 12px;
+      font-weight: 700;
+      font-size: 1.1rem;
+      margin-bottom: 20px;
+      animation: blink 0.6s infinite;
+    }
+    .alert-banner.show { display: block; }
+    @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 20px;
+      margin-bottom: 24px;
+    }
+    .card {
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 16px;
+      padding: 20px;
+      text-align: center;
+    }
+    .card h2 { font-size: 1.15rem; margin-bottom: 16px; color: #cbd5e1; }
+
+    .signal-box {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 28px;
+      margin-bottom: 18px;
+    }
+    .traffic-light {
+      background: #020617;
+      padding: 12px;
+      border-radius: 16px;
+      border: 2px solid #475569;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .lamp {
+      width: 46px;
+      height: 46px;
+      border-radius: 50%;
+      background: #1e293b;
+      opacity: 0.22;
+      transition: all 0.15s;
+    }
+    .lamp.red.on    { background: #ef4444; opacity: 1; box-shadow: 0 0 22px #ef4444; }
+    .lamp.yellow.on { background: #eab308; opacity: 1; box-shadow: 0 0 22px #eab308; }
+    .lamp.green.on  { background: #22c55e; opacity: 1; box-shadow: 0 0 22px #22c55e; }
+
+    .seven-seg {
+      background: #020617;
+      border: 2px solid #475569;
+      border-radius: 12px;
+      width: 110px;
+      height: 110px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: 'Courier New', monospace;
+      font-size: 3.4rem;
+      font-weight: 800;
+      letter-spacing: 2px;
+    }
+    .text-RED    { color: #ef4444; text-shadow: 0 0 12px #ef4444; }
+    .text-YELLOW { color: #eab308; text-shadow: 0 0 12px #eab308; }
+    .text-GREEN  { color: #22c55e; text-shadow: 0 0 12px #22c55e; }
+
+    .stat {
+      background: #0f172a;
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-size: 0.95rem;
+      display: flex;
+      justify-content: space-between;
+    }
+    .stat strong { color: #f87171; font-size: 1.1rem; }
+
+    .log-card {
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 16px;
+      padding: 18px;
+    }
+    .log-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+    button {
+      background: #334155;
+      color: #f8fafc;
+      border: none;
+      padding: 6px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 0.85rem;
+    }
+    button:hover { background: #475569; }
+    #logList {
+      list-style: none;
+      max-height: 200px;
+      overflow-y: auto;
+      font-size: 0.9rem;
+    }
+    #logList li {
+      padding: 8px 10px;
+      border-bottom: 1px solid #334155;
+      color: #fca5a5;
+    }
+    #logList li.empty { color: #94a3b8; border: none; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>🚦 Giám Sát Đèn Giao Thông IoT</h1>
+      <span id="connStatus" class="badge">Đang kết nối...</span>
+    </header>
+
+    <div id="alertBanner" class="alert-banner">
+      ⚠️ CẢNH BÁO: PHÁT HIỆN XE VƯỢT ĐÈN ĐỎ!
+    </div>
+
+    <div class="grid">
+      <!-- Làn 1 -->
+      <div class="card">
+        <h2>LÀN ĐƯỜNG 1</h2>
+        <div class="signal-box">
+          <div class="traffic-light">
+            <div id="l1-red" class="lamp red"></div>
+            <div id="l1-yellow" class="lamp yellow"></div>
+            <div id="l1-green" class="lamp green"></div>
+          </div>
+          <div id="l1-time" class="seven-seg">--</div>
+        </div>
+        <div class="stat">
+          <span>Số lượt vượt đèn đỏ:</span>
+          <strong id="v1-count">0</strong>
+        </div>
+      </div>
+
+      <!-- Làn 2 -->
+      <div class="card">
+        <h2>LÀN ĐƯỜNG 2</h2>
+        <div class="signal-box">
+          <div class="traffic-light">
+            <div id="l2-red" class="lamp red"></div>
+            <div id="l2-yellow" class="lamp yellow"></div>
+            <div id="l2-green" class="lamp green"></div>
+          </div>
+          <div id="l2-time" class="seven-seg">--</div>
+        </div>
+        <div class="stat">
+          <span>Số lượt vượt đèn đỏ:</span>
+          <strong id="v2-count">0</strong>
+        </div>
+      </div>
+    </div>
+
+    <div class="log-card">
+      <div class="log-header">
+        <h3>📋 Nhật ký vi phạm thời gian thực</h3>
+        <button onclick="clearLogs()">Xóa nhật ký</button>
+      </div>
+      <ul id="logList">
+        <li class="empty">Chưa ghi nhận lượt vượt đèn đỏ mới nào.</li>
+      </ul>
+    </div>
+  </div>
+
+  <script>
+    // ======= THAY LINK FIREBASE CUA BAN VAO DAY (KHONG CO /traffic.json) =======
+    const FIREBASE_DB_URL = "https://iotantoangiaothong-default-rtdb.asia-southeast1.firebasedatabase.app/";
+
+    firebase.initializeApp({ databaseURL: FIREBASE_DB_URL });
+    const dbRef = firebase.database().ref("traffic");
+
+    let prevV1 = null;
+    let prevV2 = null;
+    let lastHeartbeat = 0;
+
+    function updateLane(prefix, state, seconds) {
+      document.getElementById(prefix + "-red").classList.toggle("on", state === "RED");
+      document.getElementById(prefix + "-yellow").classList.toggle("on", state === "YELLOW");
+      document.getElementById(prefix + "-green").classList.toggle("on", state === "GREEN");
+
+      const clock = document.getElementById(prefix + "-time");
+      clock.textContent = String(seconds).padStart(2, "0");
+      clock.className = "seven-seg text-" + state;
+    }
+
+    function addLog(message) {
+      const list = document.getElementById("logList");
+      const emptyItem = list.querySelector(".empty");
+      if (emptyItem) emptyItem.remove();
+
+      const li = document.createElement("li");
+      const timeStr = new Date().toLocaleTimeString("vi-VN");
+      li.textContent = `[${timeStr}] ${message}`;
+      list.prepend(li);
+    }
+
+    function clearLogs() {
+      document.getElementById("logList").innerHTML =
+        '<li class="empty">Chưa ghi nhận lượt vượt đèn đỏ mới nào.</li>';
+    }
+
+    dbRef.on("value", (snapshot) => {
+      const data = snapshot.val();
+      if (!data) return;
+
+      lastHeartbeat = Date.now();
+      const badge = document.getElementById("connStatus");
+      badge.textContent = "● Đang nhận dữ liệu";
+      badge.className = "badge online";
+
+      updateLane("l1", data.l1_state, data.l1_time);
+      updateLane("l2", data.l2_state, data.l2_time);
+
+      document.getElementById("v1-count").textContent = data.v1;
+      document.getElementById("v2-count").textContent = data.v2;
+      document.getElementById("alertBanner").classList.toggle("show", data.alert === 1);
+
+      // Ghi nhat ky khi so lan vi pham tang len
+      if (prevV1 !== null && data.v1 > prevV1) {
+        addLog(`Phát hiện xe vượt đèn đỏ tại LÀN 1 (Tổng: ${data.v1})`);
+      }
+      if (prevV2 !== null && data.v2 > prevV2) {
+        addLog(`Phát hiện xe vượt đèn đỏ tại LÀN 2 (Tổng: ${data.v2})`);
+      }
+      prevV1 = data.v1;
+      prevV2 = data.v2;
+    });
+
+    // Kiem tra neu ESP8266 mat ket noi qua 6 giay
+    setInterval(() => {
+      if (lastHeartbeat > 0 && Date.now() - lastHeartbeat > 6000) {
+        const badge = document.getElementById("connStatus");
+        badge.textContent = "● ESP8266 mất kết nối";
+        badge.className = "badge offline";
+      }
+    }, 2000);
+  </script>
+</body>
+</html>
