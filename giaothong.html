@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Giám sát Giao thông IoT - ESP8266</title>
+  <style>
+    body { font-family: Arial, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 20px; }
+    .container { max-width: 780px; margin: auto; }
+    h1 { text-align: center; font-size: 24px; margin-bottom: 6px; }
+    .status { text-align: center; font-size: 14px; color: #94a3b8; margin-bottom: 20px; }
+    .alert { display: none; background: #dc2626; color: #fff; text-align: center; padding: 12px; border-radius: 10px; font-weight: bold; margin-bottom: 16px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
+    .card { background: #1e293b; padding: 18px; border-radius: 12px; border: 1px solid #334155; }
+    .card h3 { margin: 0 0 12px; font-size: 16px; color: #cbd5e1; }
+    .lights { display: flex; gap: 12px; justify-content: center; margin: 10px 0; }
+    .lamp { width: 34px; height: 34px; border-radius: 50%; background: #334155; opacity: 0.25; }
+    .lamp.red.on { background: #ef4444; opacity: 1; box-shadow: 0 0 14px #ef4444; }
+    .lamp.yellow.on { background: #eab308; opacity: 1; box-shadow: 0 0 14px #eab308; }
+    .lamp.green.on { background: #22c55e; opacity: 1; box-shadow: 0 0 14px #22c55e; }
+    .timer { text-align: center; font-size: 26px; font-weight: bold; margin-top: 8px; }
+    .lane-row { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #334155; }
+    .lane-row:last-child { border-bottom: none; }
+    .badge { padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: bold; }
+    .on-badge { background: #22c55e; color: #052e16; }
+    .off-badge { background: #475569; color: #e2e8f0; }
+    .warn-badge { background: #f59e0b; color: #451a03; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>HỆ THỐNG ĐÈN GIAO THÔNG IOT</h1>
+    <div id="connStatus" class="status">Đang kết nối dữ liệu...</div>
+    <div id="rfidAlert" class="alert">CẢNH BÁO ƯU TIÊN RFID — TOÀN BỘ ĐÈN ĐỎ & BẬT CÒI</div>
+
+    <div class="grid">
+      <div class="card">
+        <h3>Tuyến 1 - 3</h3>
+        <div class="lights">
+          <div id="t13-r" class="lamp red"></div>
+          <div id="t13-y" class="lamp yellow"></div>
+          <div id="t13-g" class="lamp green"></div>
+        </div>
+        <div id="t13-timer" class="timer">-- s</div>
+      </div>
+
+      <div class="card">
+        <h3>Tuyến 2 - 4</h3>
+        <div class="lights">
+          <div id="t24-r" class="lamp red"></div>
+          <div id="t24-y" class="lamp yellow"></div>
+          <div id="t24-g" class="lamp green"></div>
+        </div>
+        <div id="t24-timer" class="timer">-- s</div>
+      </div>
+
+      <div class="card">
+        <h3>Cảm biến làn xe (PCF8574)</h3>
+        <div class="lane-row"><span>Làn 1 (P0)</span><span id="l1" class="badge off-badge">Trống</span></div>
+        <div class="lane-row"><span>Làn 2 (P1)</span><span id="l2" class="badge off-badge">Trống</span></div>
+        <div class="lane-row"><span>Làn 3 (P2)</span><span id="l3" class="badge off-badge">Trống</span></div>
+        <div class="lane-row"><span>Làn 4 (P3)</span><span id="l4" class="badge off-badge">Trống</span></div>
+      </div>
+
+      <div class="card">
+        <h3>Ánh sáng & Chế độ</h3>
+        <div class="lane-row"><span>Quang trở (LDR)</span><strong id="ldrVal">--</strong></div>
+        <div class="lane-row"><span>Đèn đường (D1)</span><span id="streetLight" class="badge off-badge">TẮT</span></div>
+        <div class="lane-row"><span>Chế độ ban đêm</span><span id="nightMode" class="badge off-badge">TẮT</span></div>
+        <div class="lane-row"><span>Trạng thái</span><strong id="phaseText">--</strong></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const FIREBASE_URL = "https://antoangiaothong-d6311-default-rtdb.asia-southeast1.firebasedatabase.app/traffic_iot.json";
+
+    function setLamp(id, on) {
+      document.getElementById(id).classList.toggle("on", on);
+    }
+
+    function setBadge(id, isOn, textOn, textOff, onClass = "on-badge") {
+      const el = document.getElementById(id);
+      el.textContent = isOn ? textOn : textOff;
+      el.className = "badge " + (isOn ? onClass : "off-badge");
+    }
+
+    async function fetchData() {
+      try {
+        const res = await fetch(FIREBASE_URL);
+        const d = await res.json();
+        if (!d) return;
+
+        document.getElementById("connStatus").textContent =
+          "Đã đồng bộ lúc " + new Date().toLocaleTimeString("vi-VN");
+
+        // Cảnh báo RFID
+        document.getElementById("rfidAlert").style.display = d.rfid ? "block" : "none";
+
+        // Xử lý màu đèn 2 tuyến
+        const r13 = d.rfid || (!d.nightMode && (d.phase === 2 || d.phase === 3));
+        const y13 = !d.rfid && (d.nightMode || d.phase === 1);
+        const g13 = !d.rfid && !d.nightMode && d.phase === 0;
+
+        const r24 = d.rfid || (!d.nightMode && (d.phase === 0 || d.phase === 1));
+        const y24 = !d.rfid && (d.nightMode || d.phase === 3);
+        const g24 = !d.rfid && !d.nightMode && d.phase === 2;
+
+        setLamp("t13-r", r13); setLamp("t13-y", y13); setLamp("t13-g", g13);
+        setLamp("t24-r", r24); setLamp("t24-y", y24); setLamp("t24-g", g24);
+
+        const secText = (d.rfid || d.nightMode) ? "--" : (d.remainSec + " s");
+        document.getElementById("t13-timer").textContent = secText;
+        document.getElementById("t24-timer").textContent = secText;
+
+        // 4 làn xe
+        const lanes = d.lanes || [0, 0, 0, 0];
+        for (let i = 0; i < 4; i++) {
+          setBadge("l" + (i + 1), lanes[i] === 1, "Có xe", "Trống", "warn-badge");
+        }
+
+        // LDR & Đèn đường
+        document.getElementById("ldrVal").textContent = d.ldr;
+        document.getElementById("phaseText").textContent = d.phaseText || "--";
+        setBadge("streetLight", d.streetLight, "BẬT", "TẮT");
+        setBadge("nightMode", d.nightMode, "BẬT", "TẮT", "warn-badge");
+      } catch (err) {
+        document.getElementById("connStatus").textContent = "Lỗi đọc dữ liệu Firebase!";
+      }
+    }
+
+    fetchData();
+    setInterval(fetchData, 1500);
+  </script>
+</body>
+</html>
