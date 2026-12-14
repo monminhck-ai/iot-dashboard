@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Giám Sát Môi Trường - Arduino Uno</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; }
+    body { background: #0f172a; color: #f8fafc; min-height: 100vh; padding: 28px 16px; }
+    .container { max-width: 960px; margin: 0 auto; }
+    header { text-align: center; margin-bottom: 28px; }
+    header h1 { font-size: 1.85rem; color: #38bdf8; margin-bottom: 8px; }
+    .status-bar {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: #1e293b;
+      border: 1px solid #334155;
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 0.9rem;
+      color: #cbd5e1;
+    }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: #94a3b8; }
+    .dot.online { background: #22c55e; box-shadow: 0 0 8px #22c55e; }
+    .dot.error { background: #ef4444; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 14px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      transition: transform 0.2s, border-color 0.2s;
+    }
+    .card:hover { transform: translateY(-2px); border-color: #38bdf8; }
+    .label { font-size: 0.95rem; color: #94a3b8; margin-bottom: 10px; }
+    .value { font-size: 2.3rem; font-weight: 700; color: #f1f5f9; }
+    .unit { font-size: 1rem; font-weight: 400; color: #94a3b8; margin-left: 5px; }
+    .bar-bg {
+      margin-top: 12px;
+      height: 8px;
+      background: #0f172a;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #0ea5e9, #38bdf8);
+      transition: width 0.4s ease;
+    }
+    .badge {
+      display: inline-block;
+      margin-top: 12px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      width: fit-content;
+    }
+    .ok { background: #064e3b; color: #34d399; }
+    .warn { background: #7f1d1d; color: #fca5a5; }
+    .neutral { background: #334155; color: #cbd5e1; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Hệ Thống Giám Sát Môi Trường</h1>
+      <div class="status-bar">
+        <span class="dot" id="status-dot"></span>
+        <span id="status-text">Đang kết nối Firebase...</span>
+      </div>
+    </header>
+
+    <div class="grid">
+      <div class="card">
+        <div class="label">Nhiệt độ không khí (DHT11)</div>
+        <div class="value"><span id="temp">--</span><span class="unit">°C</span></div>
+      </div>
+
+      <div class="card">
+        <div class="label">Độ ẩm không khí (DHT11)</div>
+        <div class="value"><span id="hum">--</span><span class="unit">%</span></div>
+        <div class="bar-bg"><div class="bar-fill" id="hum-bar"></div></div>
+      </div>
+
+      <div class="card">
+        <div class="label">Áp suất khí quyển (BMP280)</div>
+        <div class="value"><span id="press">--</span><span class="unit">hPa</span></div>
+        <div id="press-badge" class="badge neutral">Đang kiểm tra...</div>
+      </div>
+
+      <div class="card">
+        <div class="label">Chất lượng không khí (MQ135)</div>
+        <div class="value"><span id="gas">--</span><span class="unit">ADC</span></div>
+        <div id="gas-badge" class="badge neutral">Đang đọc...</div>
+      </div>
+
+      <div class="card">
+        <div class="label">Độ ẩm đất (HW-080)</div>
+        <div class="value"><span id="soil">--</span><span class="unit">%</span></div>
+        <div class="bar-bg"><div class="bar-fill" id="soil-bar"></div></div>
+      </div>
+
+      <div class="card">
+        <div class="label">Mực nước</div>
+        <div class="value"><span id="water">--</span><span class="unit">%</span></div>
+        <div class="bar-bg"><div class="bar-fill" id="water-bar"></div></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Dán đúng đường dẫn Firebase Realtime Database của bạn vào đây
+    const FIREBASE_URL = "https://nhathongminh-de6f3-default-rtdb.asia-southeast1.firebasedatabase.app";
+    const GAS_WARNING_THRESHOLD = 400; // Khớp ngưỡng trong code Arduino
+
+    function setBar(id, value) {
+      const pct = Math.max(0, Math.min(100, Number(value) || 0));
+      document.getElementById(id).style.width = pct + "%";
+    }
+
+    async function fetchData() {
+      const dot = document.getElementById("status-dot");
+      const statusText = document.getElementById("status-text");
+
+      try {
+        const res = await fetch(FIREBASE_URL.replace(/\/$/, "") + "/sensors.json");
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const data = await res.json();
+
+        if (!data) {
+          dot.className = "dot";
+          statusText.textContent = "Chưa có dữ liệu. Hãy chạy file bridge.py trên máy tính.";
+          return;
+        }
+
+        document.getElementById("temp").textContent  = data.temp ?? "--";
+        document.getElementById("hum").textContent   = data.hum ?? "--";
+        document.getElementById("press").textContent = data.press ?? "--";
+        document.getElementById("gas").textContent   = data.gas ?? "--";
+        document.getElementById("soil").textContent  = data.soil ?? "--";
+        document.getElementById("water").textContent = data.water ?? "--";
+
+        setBar("hum-bar", data.hum);
+        setBar("soil-bar", data.soil);
+        setBar("water-bar", data.water);
+
+        // Kiểm tra trạng thái BMP280
+        const pressBadge = document.getElementById("press-badge");
+        if (Number(data.press) > 0) {
+          pressBadge.textContent = "Đang hoạt động";
+          pressBadge.className = "badge ok";
+        } else {
+          pressBadge.textContent = "Chưa nhận cảm biến";
+          pressBadge.className = "badge warn";
+        }
+
+        // Kiểm tra ngưỡng khí gas MQ135
+        const gasBadge = document.getElementById("gas-badge");
+        if (Number(data.gas) >= GAS_WARNING_THRESHOLD) {
+          gasBadge.textContent = "Cảnh báo ô nhiễm!";
+          gasBadge.className = "badge warn";
+        } else {
+          gasBadge.textContent = "Không khí bình thường";
+          gasBadge.className = "badge ok";
+        }
+
+        dot.className = "dot online";
+        statusText.textContent = "Cập nhật lúc: " + (data.updated_at || new Date().toLocaleTimeString());
+      } catch (err) {
+        dot.className = "dot error";
+        statusText.textContent = "Lỗi kết nối Firebase! Kiểm tra lại URL hoặc Rules.";
+      }
+    }
+
+    fetchData();
+    setInterval(fetchData, 2000);
+  </script>
+</body>
+</html>
